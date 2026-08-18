@@ -1,0 +1,60 @@
+name: Linux and nginx compatibility
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.23.2
+          cache: npm
+
+      - name: Use required npm version
+        run: npm install --global npm@10.9.8
+
+      - name: Check versions
+        run: node --version && npm --version
+
+      - name: Install packages
+        run: npm ci
+
+      - name: Build website
+        run: npm run build
+
+      - name: Install nginx
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nginx
+
+      - name: Configure nginx
+        run: |
+          sudo rm -f /etc/nginx/sites-enabled/default
+          sudo tee /etc/nginx/conf.d/ecomed360.conf > /dev/null <<EOF
+          server {
+              listen 8080;
+              server_name _;
+              root $GITHUB_WORKSPACE/dist;
+              index index.html;
+
+              location / {
+                  try_files \$uri \$uri/ /index.html;
+              }
+          }
+          EOF
+          sudo nginx -t
+          sudo nginx -s reload || sudo nginx
+
+      - name: Test website routes
+        run: |
+          for path in / /about /contact /sage; do
+            code=$(curl -sS -o /dev/null -w "%{http_code}" "http://127.0.0.1:8080$path")
+            test "$code" = "200" || { echo "$path returned $code"; exit 1; }
+          done
